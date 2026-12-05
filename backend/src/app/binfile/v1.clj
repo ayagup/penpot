@@ -8,6 +8,7 @@
   "A custom, perfromance and efficiency focused binfile format impl"
   (:refer-clojure :exclude [assert])
   (:require
+   [app.binfile.cleaner :as bfl]
    [app.binfile.common :as bfc]
    [app.binfile.migrations :as bfm]
    [app.common.data :as d]
@@ -568,7 +569,8 @@
                            (cond-> (and (= idx 0) (some? name))
                              (assoc :name name))
                            (assoc :project-id project-id)
-                           (dissoc :thumbnails))
+                           (dissoc :thumbnails)
+                           (bfl/clean-page-flows))
                   file (bfc/process-file system file)]
 
               ;; All features that are enabled and requires explicit migration

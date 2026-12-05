@@ -13,6 +13,8 @@
    [app.binfile.common :as bfc]
    [app.common.features :as cfeat]
    [app.common.files.migrations :as fmg]
+   [app.common.types.page :as ctp]
+   [app.common.types.shape :as cts]
    [app.common.uuid :as uuid]
    [app.config :as cf]
    [app.db :as db]
@@ -46,6 +48,80 @@
   (th/db-delete! :file-migration
                  {:file-id file-id
                   :name migration-name}))
+
+(def ^:private flow-migration "0041-normalize-page-flows")
+
+(defn- page-with-flow-list
+  [page n]
+  (let [ids     (vec (repeatedly n uuid/next))
+        boards  (into {} (map (fn [id]
+                                [id (cts/setup-shape {:id id :type :frame
+                                                      :parent-id uuid/zero :frame-id uuid/zero})]))
+                      ids)
+        flows   (mapv (fn [index board-id]
+                        {:id (uuid/next) :name (str "Flow " index) :starting-frame board-id})
+                      (range n)
+                      ids)]
+    (-> page
+        (update :objects merge boards)
+        (assoc-in [:objects uuid/zero :shapes] ids)
+        (assoc :flows flows))))
+
+(defn- prepare-file-with-legacy-flows
+  [invalid-second-page?]
+  (let [{:keys [file-id page-id]} (create-file!)
+        path      [:data :pages-index]
+        second-id (uuid/next)
+        file      (bfc/get-file th/*system* file-id :migrate? false :realize? true)
+        first-page (page-with-flow-list (get-in file (conj path page-id)) 9)
+        second-page (cond-> (ctp/make-empty-page {:id second-id})
+                      invalid-second-page?
+                      (assoc :flows [{:id (uuid/next) :name "Missing board" :starting-frame (uuid/next)}]))
+        file      (-> file
+                      (update :features conj "fdata/pointer-map")
+                      (update-in [:data :pages] conj second-id)
+                      (assoc-in (conj path page-id) first-page)
+                      (assoc-in (conj path second-id) second-page))]
+    (db/tx-run! th/*system* #(bfc/update-file! % file))
+    (th/db-delete! :file-migration {:file-id file-id :name flow-migration})
+    {:id file-id :page-id page-id :second-id second-id}))
+
+(defn- fragment-ids
+  [file]
+  (update-vals (get-in file [:data :pages-index]) pmap/get-id))
+
+(t/deftest page-flow-migration-persists-order-and-keeps-the-healthy-fragment
+  (let [{:keys [id page-id second-id]} (prepare-file-with-legacy-flows false)
+        before     (bfc/get-file th/*system* id :migrate? false)
+        original   (bfc/get-file th/*system* id :migrate? false :realize? true)
+        flows-path [:data :pages-index page-id :flows]
+        original-flows (get-in original flows-path)
+        ids-before (fragment-ids before)
+        _          (bfc/get-file th/*system* id)
+        after      (bfc/get-file th/*system* id :migrate? false)
+        persisted  (bfc/get-file th/*system* id :migrate? false :realize? true)
+        ids-after  (fragment-ids after)]
+    (t/is (not (contains? (:migrations before) flow-migration)))
+    (t/is (contains? (:migrations after) flow-migration))
+    (t/is (= original-flows (vec (vals (get-in persisted flows-path)))))
+    (t/is (not= (get ids-before page-id) (get ids-after page-id)))
+    (t/is (uuid? (get ids-before second-id)))
+    (t/is (= (get ids-before second-id) (get ids-after second-id)))))
+
+(t/deftest page-flow-migration-does-not-persist-a-partial-repair
+  (let [{:keys [id]} (prepare-file-with-legacy-flows true)
+        before (bfc/get-file th/*system* id :migrate? false)
+        original (bfc/get-file th/*system* id :migrate? false :realize? true)
+        error (try
+                (bfc/get-file th/*system* id)
+                nil
+                (catch clojure.lang.ExceptionInfo cause (ex-data cause)))
+        after (bfc/get-file th/*system* id :migrate? false)
+        persisted (bfc/get-file th/*system* id :migrate? false :realize? true)]
+    (t/is (= :data-validation (:code error)))
+    (t/is (not (contains? (:migrations after) flow-migration)))
+    (t/is (= (fragment-ids before) (fragment-ids after)))
+    (t/is (= (:data original) (:data persisted)))))
 
 (defn- file-data-row
   [file-id]

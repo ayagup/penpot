@@ -32,6 +32,7 @@
    [app.common.types.container :as ctn]
    [app.common.types.file :as ctf]
    [app.common.types.fills :as types.fills]
+   [app.common.types.page :as ctp]
    [app.common.types.path :as path]
    [app.common.types.path.segment :as path.segment]
    [app.common.types.shape :as cts]
@@ -1080,11 +1081,6 @@
             (and (some? (:background options))
                  (not (contains? page :background)))
             (assoc :background (:background options))
-
-            (and (some? (:flows options))
-                 (or (not (contains? page :flows))
-                     (not (map? (:flows page)))))
-            (assoc :flows (d/index-by :id (:flows options)))
 
             (and (some? (:guides options))
                  (not (contains? page :guides)))
@@ -2522,6 +2518,20 @@
                 (cond-> page
                   (seq ids) (assoc :objects objects)))))))
 
+(defmethod migrate-data "0041-normalize-page-flows"
+  [data _]
+  ;; Handle legacy-55 flows here; indexing them earlier can lose entries
+  ;; or replace a list already stored at the canonical location.
+  (d/update-when data :pages-index
+                 (fn [pages]
+                   (reduce-kv (fn [result id page]
+                                (let [updated (ctp/normalize-page-flows page)]
+                                  (if (identical? updated page)
+                                    result
+                                    (assoc result id updated))))
+                              pages
+                              pages))))
+
 (def available-migrations
   (into (d/ordered-set)
         ["legacy-2"
@@ -2617,4 +2627,5 @@
          "0037-fix-shape-svg-attrs-and-defs-v2"
          "0038-sanitize-variant-property-text"
          "0039-align-variant-component-names"
-         "0040-repair-collapsed-layout-children"]))
+         "0040-repair-collapsed-layout-children"
+         "0041-normalize-page-flows"]))

@@ -202,10 +202,13 @@ Each page is stored at `files/{file-id}/pages/{page-id}.json`.
 | `id` | UUID | Yes | Page identifier |
 | `name` | string | Yes | Page name |
 | `index` | integer | No | Page order in the file |
-| `options` | object | No | Page options (guides, etc.) |
 | `background` | string | No | Background color (hex) |
-| `flows` | object | No | Prototype flows |
+| `flows` | object | No | Prototype flows keyed by their UUIDs |
 | `guides` | object | No | Ruler guides |
+
+Each flow has an `id` that matches its key, a `name`, and a `startingFrame` UUID for its starting board on the same page. Use `flows` on the page, not `options.flows`.
+
+When importing old files, Penpot can convert a flow list to this object without changing its order or destinations. Each list entry must have a distinct flow ID and start on a distinct board on that page. If both fields exist, only page-level `flows` is used. If the selected list cannot be converted, the import fails instead of dropping a flow or choosing a different starting board. For files already saved in Penpot, a migration applies the same conversion and leaves the stored data unchanged if it cannot convert the list.
 
 ### Shapes
 
